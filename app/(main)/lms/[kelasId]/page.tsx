@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Drawer } from '@/components/ui/Drawer';
 import { DataTable, ColumnDef } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -62,12 +63,15 @@ import {
   Filter,
   RotateCcw,
   Pencil,
+  Trash2,
   Plus,
   Download,
   Users,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/hooks/useAuth';
+import { useTenantConfig } from '@/components/tenant-config-provider';
+import { getNotificationTarget } from '@/lib/notification-navigation';
 
 const settingSchema = z.object({
   total_pertemuan: z.coerce.number().min(1, 'Total pertemuan minimal 1 sesi').max(32, 'Maksimal 32 pertemuan'),
@@ -127,6 +131,7 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
   const kelasId = Number(resolvedParams.kelasId);
   const router = useRouter();
   const searchParams = useSearchParams();
+  const tenantConfig = useTenantConfig();
   const { hasRole, hasPermission, isDosen: isAuthDosen, isSuperAdmin, isAdmin } = useAuth();
   const [overview, setOverview] = useState<LmsKelasOverview | null>(null);
   const viewerContext = overview?.viewer_context;
@@ -170,6 +175,8 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
   const [editJudul, setEditJudul] = useState<string>('');
   const [editMateri, setEditMateri] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [targetHapus, setTargetHapus] = useState<LmsPertemuanItem | null>(null);
+  const [isDeletingPertemuan, setIsDeletingPertemuan] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showTambah, setShowTambah] = useState(false);
   const [metodeAbsensiOptions, setMetodeAbsensiOptions] = useState<Array<{ value: string; label: string }>>([]);
@@ -419,6 +426,22 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
       toast.error(err.message || 'Gagal menyimpan pertemuan');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleDeletePertemuan = async () => {
+    if (!targetHapus) return;
+    setIsDeletingPertemuan(true);
+    try {
+      await lmsService.destroyPertemuan(targetHapus.id);
+      toast.success(`Pertemuan ke-${targetHapus.pertemuan_ke} berhasil dihapus`);
+      setTargetHapus(null);
+      fetchOverview();
+    } catch (err: any) {
+      const pesan = err?.response?.data?.message || err?.message || 'Gagal menghapus pertemuan';
+      toast.error(pesan);
+    } finally {
+      setIsDeletingPertemuan(false);
     }
   };
 
@@ -818,21 +841,32 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Link
+                  <a
                     href={
-                      overview.rps_status.siakad_rps_path ||
-                      `/siakad/obe/rps/kelola/create?mata_kuliah_id=${overview.kelas.mata_kuliah_id}&from=/lms/${kelasId}`
+                      getNotificationTarget(
+                        overview.rps_status.siakad_rps_path ||
+                          `/siakad/obe/rps/kelola/create?mata_kuliah_id=${overview.kelas.mata_kuliah_id}&from=/lms/${kelasId}`,
+                        tenantConfig
+                      ) || '#'
                     }
                   >
                     <Button size="sm" variant="primary" icon={<BookOpen size={15} />}>
                       {overview.rps_status.has_rps ? 'Buka RPS Mata Kuliah Ini' : 'Buat RPS Mata Kuliah Ini'}
                     </Button>
-                  </Link>
-                  <Link href={overview.rps_status.siakad_rps_list_path || `/siakad/dosen/rps?mata_kuliah_id=${overview.kelas.mata_kuliah_id}`}>
+                  </a>
+                  <a
+                    href={
+                      getNotificationTarget(
+                        overview.rps_status.siakad_rps_list_path ||
+                          `/siakad/dosen/rps?mata_kuliah_id=${overview.kelas.mata_kuliah_id}`,
+                        tenantConfig
+                      ) || '#'
+                    }
+                  >
                     <Button size="sm" variant="outline">
                       Daftar RPS SIAKAD
                     </Button>
-                  </Link>
+                  </a>
                 </div>
               </div>
             </Alert>
@@ -942,9 +976,19 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
                 ) : (
                   <>
                     {canManage && (
-                      <Button size="sm" variant="outline" icon={<Pencil size={16} />} onClick={() => startEdit(p)}>
-                        Ubah
-                      </Button>
+                      <>
+                        <Button size="sm" variant="outline" icon={<Pencil size={16} />} onClick={() => startEdit(p)}>
+                          Ubah
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline-danger"
+                          icon={<Trash2 size={16} />}
+                          onClick={() => setTargetHapus(p)}
+                        >
+                          Hapus
+                        </Button>
+                      </>
                     )}
                     <Button
                       size="sm"
@@ -1464,21 +1508,32 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
                 Silakan beralih ke halaman RPS di modul SIAKAD dan konfirmasi persetujuan ke Kaprodi sebelum menambah pertemuan manual.
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <Link
+                <a
                   href={
-                    overview.rps_status.siakad_rps_path ||
-                    `/siakad/obe/rps/kelola/create?mata_kuliah_id=${overview.kelas.mata_kuliah_id}&from=/lms/${kelasId}`
+                    getNotificationTarget(
+                      overview.rps_status.siakad_rps_path ||
+                        `/siakad/obe/rps/kelola/create?mata_kuliah_id=${overview.kelas.mata_kuliah_id}&from=/lms/${kelasId}`,
+                      tenantConfig
+                    ) || '#'
                   }
                 >
                   <Button type="button" size="sm" variant="primary" icon={<BookOpen size={15} />}>
                     {overview.rps_status.has_rps ? 'Buka RPS Mata Kuliah Ini' : 'Buat RPS Mata Kuliah Ini'}
                   </Button>
-                </Link>
-                <Link href={overview.rps_status.siakad_rps_list_path || `/siakad/dosen/rps?mata_kuliah_id=${overview.kelas.mata_kuliah_id}`}>
+                </a>
+                <a
+                  href={
+                    getNotificationTarget(
+                      overview.rps_status.siakad_rps_list_path ||
+                        `/siakad/dosen/rps?mata_kuliah_id=${overview.kelas.mata_kuliah_id}`,
+                      tenantConfig
+                    ) || '#'
+                  }
+                >
                   <Button type="button" size="sm" variant="outline">
                     Daftar RPS SIAKAD
                   </Button>
-                </Link>
+                </a>
               </div>
             </div>
           </Alert>
@@ -1533,6 +1588,23 @@ export default function LmsKelasDetailPage({ params }: PageProps) {
         onClose={() => setShowExport(false)}
         scope={{ kelasId }}
         jenis={exportJenis}
+      />
+
+      {/* Konfirmasi Hapus Pertemuan */}
+      <ConfirmDialog
+        isOpen={Boolean(targetHapus)}
+        onClose={() => setTargetHapus(null)}
+        onConfirm={handleDeletePertemuan}
+        isLoading={isDeletingPertemuan}
+        title="Hapus Pertemuan"
+        message={
+          targetHapus
+            ? `Hapus pertemuan ke-${targetHapus.pertemuan_ke}${targetHapus.materi ? ` (${targetHapus.materi})` : ''}? Pertemuan yang sudah memiliki materi, tugas, quiz, pengajuan izin, atau rekap absensi tidak dapat dihapus.`
+            : ''
+        }
+        confirmText="Hapus"
+        cancelText="Batal"
+        variant="danger"
       />
     </div>
   );
